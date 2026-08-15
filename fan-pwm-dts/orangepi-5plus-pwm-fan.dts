@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-2.0
+//
+// orangepi-5plus-pwm-fan.dts — DT overlay: PWM fan + thermal policy
+// for Orange Pi 5 Plus (RK3588, mainline kernel).
+//
+// This overlay:
+//   1. Enables PWM1 and selects the m0 pin route (GPIO1_C2 / PWM1_M0).
+//   2. Defines a pwm-fan node with 9-level cooling-levels (0..255).
+//   3. Wires SoC package-thermal trip points (30/45/55/65 °C) to
+//      cooling devices with hysteresis, giving 4-stage thermal control
+//      with a smooth 9-step PWM curve — entirely kernel-managed.
+//
+// The mainline DT already ships a pwm-fan node bound to &pwm1, but its
+// thermal trips are sparse and default to the SoC's passive throttling
+// map. This overlay replaces the trips and cooling-maps with a custom
+// fan-first policy: the fan ramps up before CPU/GPU frequency throttling
+// kicks in.
+//
+// Install: drop the compiled .dtbo into /boot/overlay-user/ and add
+//          `user_overlays=orangepi-5plus-pwm-fan` to /boot/armbianEnv.txt
+// Compile: dtc -@ -I dts -O dtb -o orangepi-5plus-pwm-fan.dtbo \
+//             orangepi-5plus-pwm-fan.dts
+//
+// Verified against mainline DT on OPi 5 Plus:
+//   &pwm1 exists (pwm@fd8b0010)
+//   &pwm1m0_pins exists
+//   &{/thermal-zones/package-thermal} exists with existing trips
+
+/dts-v1/;
+/plugin/;
+
+&{/} {
+	fan: pwm-fan {
+		compatible = "pwm-fan";
+		pwms = <&pwm1 0 50000 0>;
+		cooling-levels = <0 32 64 96 128 160 192 224 255>;
+		#cooling-cells = <2>;
+	};
+};
+
+&pwm1 {
+	pinctrl-0 = <&pwm1m0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+// 温控曲线（30°C 起转），绑定到 SoC 封装温度
+&{/thermal-zones/package-thermal} {
+	trips {
+		soc_fan_trip0: fan-trip0 {
+			temperature = <30000>;		// 30°C — 起转
+			hysteresis = <5000>;
+			type = "active";
+		};
+		soc_fan_trip1: fan-trip1 {
+			temperature = <45000>;		// 45°C — 中速
+			hysteresis = <5000>;
+			type = "active";
+		};
+		soc_fan_trip2: fan-trip2 {
+			temperature = <55000>;		// 55°C — 高速
+			hysteresis = <5000>;
+			type = "active";
+		};
+		soc_fan_trip3: fan-trip3 {
+			temperature = <65000>;		// 65°C — 全速
+			hysteresis = <5000>;
+			type = "active";
+		};
+	};
+
+	cooling-maps {
+		map0 {
+			trip = <&soc_fan_trip0>;
+			cooling-device = <&fan 0 1>;	// 0~32
+		};
+		map1 {
+			trip = <&soc_fan_trip1>;
+			cooling-device = <&fan 1 3>;	// 32~96
+		};
+		map2 {
+			trip = <&soc_fan_trip2>;
+			cooling-device = <&fan 3 6>;	// 96~192
+		};
+		map3 {
+			trip = <&soc_fan_trip3>;
+			cooling-device = <&fan 6 8>;	// 192~255
+		};
+	};
+};

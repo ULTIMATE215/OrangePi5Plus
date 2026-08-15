@@ -94,33 +94,41 @@ git clone --depth=1 https://github.com/ULTIMATE215/OrangePi5Plus.git /usr/local/
 ln -sf /usr/local/share/OrangePi5Plus/03-setup.sh     /usr/local/bin/orangepi-setup
 ln -sf /usr/local/share/OrangePi5Plus/03-setup-gui.sh /usr/local/bin/orangepi-setup-gui
 
-# --- 3a0. Fan control utility ---
-# Install orangepi-fanctl — a runtime PWM fan control tool. Provides
-# preset profiles (quiet/balanced/aggressive), manual PWM override, and
-# a systemd daemon for continuous thermal management. Works via the
-# pwm-fan hwmon sysfs interface (no device-tree changes needed).
-install -m 0755 /usr/local/share/OrangePi5Plus/orangepi-fanctl.sh \
-    /usr/local/bin/orangepi-fanctl
-mkdir -p /etc/systemd/system
-tee /etc/systemd/system/orangepi-fanctl.service > /dev/null <<'FAN_UNIT'
-[Unit]
-Description=Orange Pi 5 Plus Fan Control Daemon
-After=multi-user.target
-ConditionPathExists=/sys/devices/platform/pwm-fan/hwmon/hwmon0/pwm1
-
-[Service]
-Type=simple
-ExecStart=/usr/local/bin/orangepi-fanctl daemon balanced
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-FAN_UNIT
-# Enable (but don't start — it'll start on first boot via multi-user.target)
-systemctl enable orangepi-fanctl.service 2>/dev/null || \
-    ln -sf /etc/systemd/system/orangepi-fanctl.service \
-        /etc/systemd/system/multi-user.target.wants/orangepi-fanctl.service
+# --- 3a0. PWM fan DT overlay ---
+# Install a device-tree overlay that wires the pwm-fan node to PWM1
+# and defines a 4-stage thermal policy (30/45/55/65 °C) on the SoC
+# package-thermal zone. Kernel-managed — no userspace daemon needed.
+# The overlay is compiled at build time (dtc) against the chroot's
+# kernel headers and placed in /boot/overlay-user/ for u-boot to load.
+overlay_dir=/boot/overlay-user
+mkdir -p "$overlay_dir"
+header_dir="$(ls -d /usr/src/linux-headers-* 2>/dev/null | head -1)"
+if [ -n "$header_dir" ] && [ -d "$header_dir/include" ]; then
+    if cpp -nostdinc -undef -x assembler-with-cpp \
+            -I "$header_dir/include" \
+            -o /tmp/orangepi-5plus-pwm-fan.dts.preprocessed \
+            /usr/local/share/OrangePi5Plus/fan-pwm-dts/orangepi-5plus-pwm-fan.dts \
+        && dtc -@ -I dts -O dtb \
+            -o "$overlay_dir/orangepi-5plus-pwm-fan.dtbo" \
+            /tmp/orangepi-5plus-pwm-fan.dts.preprocessed; then
+        echo "Fan DT overlay compiled: $overlay_dir/orangepi-5plus-pwm-fan.dtbo"
+    else
+        echo "WARN: Fan DT overlay compile failed — fan will use kernel defaults."
+    fi
+    rm -f /tmp/orangepi-5plus-pwm-fan.dts.preprocessed
+else
+    echo "WARN: no kernel headers tree — fan DT overlay not compiled."
+fi
+# Enable the overlay in armbianEnv.txt
+if [ -f /boot/armbianEnv.txt ]; then
+    if grep -q '^user_overlays=' /boot/armbianEnv.txt; then
+        if ! grep -q 'orangepi-5plus-pwm-fan' /boot/armbianEnv.txt; then
+            sed -i 's|^user_overlays=\(.*\)$|user_overlays=\1 orangepi-5plus-pwm-fan|' /boot/armbianEnv.txt
+        fi
+    else
+        echo 'user_overlays=orangepi-5plus-pwm-fan' >> /boot/armbianEnv.txt
+    fi
+fi
 
 # Application-launcher entry only — re-launchable from the K menu by
 # someone who specifically wants the GUI version. NOT auto-started.
