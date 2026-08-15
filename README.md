@@ -6,12 +6,25 @@ Currently there is no off-the-shelf 26.04 image for this board. [Joshua Riek's `
 
 ## Just want the image?
 
-Skip everything below and grab a prebuilt 26.04 image from the [latest release page](https://github.com/mack42/OrangePi5Plus/releases/latest):
+Skip everything below and grab a prebuilt 26.04 image from the [latest release page](https://github.com/ULTIMATE215/OrangePi5Plus/releases/latest):
 
 - **`*_desktop.img.xz`** (~940 MB) — KDE Plasma + SDDM + HW video decode + `orangepi-setup` auto-prompt baked in. The "just works" option.
 - **`*_minimal.img.xz`** (~440 MB) — CLI only, headless / server use. Run `orangepi-setup` post-boot for Plasma + setup.
 
-Flash with [balenaEtcher](https://etcher.balena.io/) on any OS, or `xz -dc *.img.xz | sudo dd of=/dev/sdX bs=4M status=progress` on Linux/macOS — see [Step 2](#step-2--flash-and-boot-the-2404-image) below for full per-OS commands and the SHA-256 verify step. Continue reading only if you want to rebuild it yourself or understand why it's needed.
+Flash with [balenaEtcher](https://etcher.balena.io/) on any OS, or `xz -dc *.img.xz | sudo dd of=/dev/sdX bs=4M status=progress` on Linux/macOS — see [Step 2](#step-2--flash-and-boot-the-2404-image) below for full per-OS commands and the SHA-256 verify step.
+
+### Build with GitHub Actions (recommended)
+
+The easiest way to produce images yourself is to let CI build them on a free x86_64 GitHub Actions runner. The build runs cross-arch (x86_64 host → aarch64 target) using `qemu-user-static` — binfmt-misc handles the cross-arch chroot automatically, so **the two-step dance and rust-coreutils shim are not needed** (they only apply to aarch64→aarch64 on Rockchip vendor kernels).
+
+1. Fork or clone this repo to your GitHub account.
+2. Go to **Actions** → **Build Images** → **Run workflow**.
+3. Choose a variant (`minimal`, `desktop`, or `both`), optionally enter a version tag (e.g. `v1.0.0`), and check **"Create a GitHub release"** if you want the images published as a release.
+4. The build takes ~30-90 min depending on the variant (desktop is slower due to compiling MPP/VA-API from source). Artifacts are uploaded to the Actions run; if you checked the release box, they also appear under **Releases**.
+
+**Tag-push trigger:** pushing a `v*` tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) automatically builds both variants and creates a release with that tag.
+
+Continue reading only if you want to build locally on the board itself or understand why the two-step recipe exists.
 
 ## Files in this repo
 
@@ -78,7 +91,7 @@ SSH to your Orange Pi 5 Plus running the stock OPi vendor Ubuntu 22.04, then:
 sudo apt-get update
 sudo apt-get install -y git docker.io
 sudo usermod -aG docker "$USER"        # log out / back in OR run: newgrp docker
-git clone https://github.com/mack42/OrangePi5Plus.git
+git clone https://github.com/ULTIMATE215/OrangePi5Plus.git
 cd OrangePi5Plus
 ./01-build-noble.sh
 ```
@@ -162,7 +175,7 @@ SSH into the booted 24.04 system, then:
 sudo apt-get update
 sudo apt-get install -y git docker.io qemu-user qemu-user-binfmt binfmt-support
 sudo usermod -aG docker "$USER" && newgrp docker
-git clone https://github.com/mack42/OrangePi5Plus.git
+git clone https://github.com/ULTIMATE215/OrangePi5Plus.git
 cd OrangePi5Plus
 
 # Minimal CLI image (~8-15 min, ~440 MB):
@@ -243,7 +256,7 @@ Type `orangepi-setup` and answer the prompts. The minimal image has the script p
 If for any reason the script isn't on the image, you can clone and run it manually:
 
 ```bash
-git clone https://github.com/mack42/OrangePi5Plus.git
+git clone https://github.com/ULTIMATE215/OrangePi5Plus.git
 cd OrangePi5Plus
 ./03-setup.sh
 ```
@@ -271,7 +284,7 @@ The OPi 5 Plus's RK3588 boot ROM doesn't read u-boot directly from NVMe; u-boot 
 
 ## GPU acceleration / kernel branch choice
 
-This is the most important practical decision and it's why the recipe defaults to `BRANCH=current`. Tracked in detail in [issue #1](https://github.com/mack42/OrangePi5Plus/issues/1).
+This is the most important practical decision and it's why the recipe defaults to `BRANCH=current`. Tracked in detail in [issue #1](https://github.com/ULTIMATE215/OrangePi5Plus/issues/1).
 
 | Branch | Kernel | GPU | When to use |
 |---|---|---|---|
@@ -287,7 +300,7 @@ This is the most important practical decision and it's why the recipe defaults t
 
 - `02-build-resolute.sh` defaults to a minimal CLI image. Pass `--desktop` for an image with KDE Plasma + SDDM + HW video decode baked in, or run `orangepi-setup` (a.k.a. `03-setup.sh`) post-boot from a minimal image — both reach the same end state.
 - Each system's Armbian build cache is independent. The first build on a fresh host pulls a ~2 GB Docker base image and clones a kernel tree (~1-2 GB). Subsequent builds reuse those.
-- HW video decode on mainline 6.18 isn't packaged in resolute apt; the desktop image build (`customize-image.sh`) compiles `librockchip-mpp` + `woodyst/rockchip-vaapi` + `libva-utils` from source and lands a working VA-API driver. Verified with `vainfo`: the rockchip driver loads, all four codec families (H.264 / HEVC / VP9 / AV1) decode-capable. Firefox / Brave / mpv pick this up automatically once VA-API flags are enabled. See [issue #1](https://github.com/mack42/OrangePi5Plus/issues/1) for the full investigation, including ffmpeg-vaapi limitations.
+- HW video decode on mainline 6.18 isn't packaged in resolute apt; the desktop image build (`customize-image.sh`) compiles `librockchip-mpp` + `woodyst/rockchip-vaapi` + `libva-utils` from source and lands a working VA-API driver. Verified with `vainfo`: the rockchip driver loads, all four codec families (H.264 / HEVC / VP9 / AV1) decode-capable. Firefox / Brave / mpv pick this up automatically once VA-API flags are enabled. See [issue #1](https://github.com/ULTIMATE215/OrangePi5Plus/issues/1) for the full investigation, including ffmpeg-vaapi limitations.
 - After flashing the desktop image, log in at the TTY (`armbian-firstrun` runs there to set root password / create your user). After firstrun, the next interactive TTY login auto-launches `orangepi-setup` exactly once; from there you opt into Plasma autostart, NVMe migration, etc. Re-invoke any time with `orangepi-setup`.
 
 ## Troubleshooting
@@ -326,7 +339,7 @@ If you have an x86 host, build there instead — same `compile.sh`, same flags; 
 
 ### GPU isn't accelerated, OpenGL renderer says `llvmpipe`
 
-You built (or downloaded) the `BRANCH=vendor` image. The Rockchip BSP kernel claims the Mali-G610 via its in-tree `mali_kbase` driver, blocking panfrost/panthor from binding. Rebuild with `BRANCH=current` (now the default in `02-build-resolute.sh`), or download the `current` image from the latest release. See [issue #1](https://github.com/mack42/OrangePi5Plus/issues/1) for the full diagnosis.
+You built (or downloaded) the `BRANCH=vendor` image. The Rockchip BSP kernel claims the Mali-G610 via its in-tree `mali_kbase` driver, blocking panfrost/panthor from binding. Rebuild with `BRANCH=current` (now the default in `02-build-resolute.sh`), or download the `current` image from the latest release. See [issue #1](https://github.com/ULTIMATE215/OrangePi5Plus/issues/1) for the full diagnosis.
 
 ## What this repo is not
 

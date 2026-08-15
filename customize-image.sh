@@ -90,7 +90,7 @@ PROF
 # application menu, but is NOT in /etc/xdg/autostart anymore — it
 # previously fired half-finished on first Plasma login and confused
 # everyone. See section 3b for SDDM gating.
-git clone --depth=1 https://github.com/mack42/OrangePi5Plus.git /usr/local/share/OrangePi5Plus
+git clone --depth=1 https://github.com/ULTIMATE215/OrangePi5Plus.git /usr/local/share/OrangePi5Plus
 ln -sf /usr/local/share/OrangePi5Plus/03-setup.sh     /usr/local/bin/orangepi-setup
 ln -sf /usr/local/share/OrangePi5Plus/03-setup-gui.sh /usr/local/bin/orangepi-setup-gui
 

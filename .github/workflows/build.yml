@@ -1,0 +1,189 @@
+name: Build Images
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Image variant to build'
+        type: choice
+        options:
+          - minimal
+          - desktop
+          - both
+        default: both
+      version:
+        description: 'Version tag for image filename, e.g. v1.0.0 (leave empty for no version)'
+        required: false
+        type: string
+      create_release:
+        description: 'Create a GitHub release after build'
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  WORK: /armbian-build
+
+jobs:
+  build:
+    name: Build image (${{ github.event_name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Free up disk space
+        run: |
+          echo "=== Before cleanup ==="
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache
+          sudo apt-get clean
+          docker system prune -af --volumes 2>/dev/null || true
+          echo "=== After cleanup ==="
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git docker.io \
+            qemu-user-static qemu-user-binfmt binfmt-support \
+            ca-certificates curl
+          # Mount binfmt_misc if not already mounted
+          sudo mountpoint -q /proc/sys/fs/binfmt_misc 2>/dev/null || \
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          # Verify qemu cross-arch is working
+          /usr/bin/qemu-aarch64-static --version | head -1
+          echo "OK: qemu-user-static installed"
+
+      - name: Determine build parameters
+        id: params
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            # Tag push — build both, use tag as version, create release
+            echo "args=--both"          >> "$GITHUB_OUTPUT"
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "do_release=true"     >> "$GITHUB_OUTPUT"
+          else
+            # Manual trigger — respect inputs
+            V="${{ github.event.inputs.variant }}"
+            case "$V" in
+              minimal) ARGS="" ;;
+              desktop) ARGS="--desktop" ;;
+              both)    ARGS="--both" ;;
+              *)       ARGS="--both" ;;
+            esac
+            echo "args=${ARGS}"                                    >> "$GITHUB_OUTPUT"
+            echo "version=${{ github.event.inputs.version }}"      >> "$GITHUB_OUTPUT"
+            echo "do_release=${{ github.event.inputs.create_release }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create build directory with correct ownership
+        run: |
+          sudo mkdir -p "${{ env.WORK }}"
+          sudo chown -R "$(id -u):$(id -g)" "${{ env.WORK }}"
+
+      - name: Build image(s)
+        env:
+          VERSION: ${{ steps.params.outputs.version }}
+        run: |
+          chmod +x 02-build-resolute.sh apply-uutils-shim.sh
+          # Run as root so Armbian's compile.sh (which sudo's internally)
+          # and the post-build rename both have full permissions.
+          sudo -E env "WORK=${{ env.WORK }}" "VERSION=${{ steps.params.outputs.version }}" \
+            ./02-build-resolute.sh ${{ steps.params.outputs.args }}
+
+      - name: Fix artifact permissions & collect
+        if: always()
+        run: |
+          imgdir="${{ env.WORK }}/framework/output/images"
+          sudo chown -R "$(id -u):$(id -g)" "${{ env.WORK }}"
+          mkdir -p artifacts
+          # Copy any opi5plus images + checksums + manifests
+          if ls "$imgdir"/opi5plus*.img.xz >/dev/null 2>&1; then
+            cp -v "$imgdir"/opi5plus*.img.xz artifacts/ 2>/dev/null || true
+          fi
+          if ls "$imgdir"/opi5plus*.img.xz.sha256 >/dev/null 2>&1; then
+            cp -v "$imgdir"/opi5plus*.img.xz.sha256 artifacts/ 2>/dev/null || true
+          fi
+          if ls "$imgdir"/opi5plus*.img.txt >/dev/null 2>&1; then
+            cp -v "$imgdir"/opi5plus*.img.txt artifacts/ 2>/dev/null || true
+          fi
+          # Also grab any Armbian build logs
+          ls -lh artifacts/ || echo "No artifacts found"
+          echo "---"
+          ls -lh "$imgdir"/ 2>/dev/null | head -20 || echo "No output dir"
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opi5plus-images-${{ github.run_id }}
+          path: artifacts/
+          retention-days: 14
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_id }}
+          path: |
+            ${{ env.WORK }}/*.log
+            ${{ env.WORK }}/framework/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Create GitHub release
+        if: steps.params.outputs.do_release == 'true' && success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.params.outputs.version }}"
+          [[ -n "$VERSION" ]] || { echo "ERROR: no version specified for release"; exit 1; }
+          [[ "$VERSION" == v* ]] || VERSION="v${VERSION}"
+
+          imgdir="${{ env.WORK }}/framework/output/images"
+          assets=()
+          for variant in desktop minimal; do
+            img="$imgdir/opi5plus-${VERSION}-${variant}.img.xz"
+            if [[ -f "$img" ]]; then
+              ( cd "$imgdir" && sha256sum "$(basename "$img")" > "$(basename "$img").sha256" )
+              assets+=("$img" "${img}.sha256")
+              txt="${img%.img.xz}.img.txt"
+              [[ -f "$txt" ]] && assets+=("$txt")
+              echo ">>> Found ${variant}: $(basename "$img")"
+            else
+              echo ">>> (no ${variant} image for ${VERSION})"
+            fi
+          done
+
+          if [[ ${#assets[@]} -eq 0 ]]; then
+            echo "ERROR: no images found to release"
+            exit 1
+          fi
+
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo ">>> Release $VERSION exists — refreshing assets"
+            gh release upload "$VERSION" "${assets[@]}" --clobber
+          else
+            echo ">>> Creating release $VERSION"
+            gh release create "$VERSION" \
+              --target "${{ github.sha }}" \
+              --latest \
+              --title "$VERSION" \
+              --generate-notes \
+              "${assets[@]}"
+          fi
+          echo ">>> Release: $(gh release view "$VERSION" --json url -q .url)"

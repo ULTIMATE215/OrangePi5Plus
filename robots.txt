@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://mack42.github.io/OrangePi5Plus/site-map.xml
+Sitemap: https://ULTIMATE215.github.io/OrangePi5Plus/site-map.xml

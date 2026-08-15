@@ -21,7 +21,7 @@ export DEBIAN_FRONTEND=noninteractive
 # --- 1. Bake in OrangePi5Plus repo + TTY orangepi-setup symlink ---
 apt-get update
 apt-get install -y --no-install-recommends git ca-certificates
-git clone --depth=1 https://github.com/mack42/OrangePi5Plus.git /usr/local/share/OrangePi5Plus
+git clone --depth=1 https://github.com/ULTIMATE215/OrangePi5Plus.git /usr/local/share/OrangePi5Plus
 ln -sf /usr/local/share/OrangePi5Plus/03-setup.sh /usr/local/bin/orangepi-setup
 
 # --- 1a. RK3588 NPU stack (DKMS rknpu + librknnrt + DT overlay) ---
