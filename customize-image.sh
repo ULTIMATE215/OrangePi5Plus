@@ -94,6 +94,34 @@ git clone --depth=1 https://github.com/ULTIMATE215/OrangePi5Plus.git /usr/local/
 ln -sf /usr/local/share/OrangePi5Plus/03-setup.sh     /usr/local/bin/orangepi-setup
 ln -sf /usr/local/share/OrangePi5Plus/03-setup-gui.sh /usr/local/bin/orangepi-setup-gui
 
+# --- 3a0. Fan control utility ---
+# Install orangepi-fanctl — a runtime PWM fan control tool. Provides
+# preset profiles (quiet/balanced/aggressive), manual PWM override, and
+# a systemd daemon for continuous thermal management. Works via the
+# pwm-fan hwmon sysfs interface (no device-tree changes needed).
+install -m 0755 /usr/local/share/OrangePi5Plus/orangepi-fanctl.sh \
+    /usr/local/bin/orangepi-fanctl
+mkdir -p /etc/systemd/system
+tee /etc/systemd/system/orangepi-fanctl.service > /dev/null <<'FAN_UNIT'
+[Unit]
+Description=Orange Pi 5 Plus Fan Control Daemon
+After=multi-user.target
+ConditionPathExists=/sys/devices/platform/pwm-fan/hwmon/hwmon0/pwm1
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/orangepi-fanctl daemon balanced
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+FAN_UNIT
+# Enable (but don't start — it'll start on first boot via multi-user.target)
+systemctl enable orangepi-fanctl.service 2>/dev/null || \
+    ln -sf /etc/systemd/system/orangepi-fanctl.service \
+        /etc/systemd/system/multi-user.target.wants/orangepi-fanctl.service
+
 # Application-launcher entry only — re-launchable from the K menu by
 # someone who specifically wants the GUI version. NOT auto-started.
 mkdir -p /usr/share/applications

@@ -24,6 +24,31 @@ apt-get install -y --no-install-recommends git ca-certificates
 git clone --depth=1 https://github.com/ULTIMATE215/OrangePi5Plus.git /usr/local/share/OrangePi5Plus
 ln -sf /usr/local/share/OrangePi5Plus/03-setup.sh /usr/local/bin/orangepi-setup
 
+# --- 1a0. Fan control utility ---
+# Install orangepi-fanctl — same as desktop image. Provides runtime
+# PWM fan control via sysfs, with preset profiles and a systemd daemon.
+install -m 0755 /usr/local/share/OrangePi5Plus/orangepi-fanctl.sh \
+    /usr/local/bin/orangepi-fanctl
+mkdir -p /etc/systemd/system
+tee /etc/systemd/system/orangepi-fanctl.service > /dev/null <<'FAN_UNIT'
+[Unit]
+Description=Orange Pi 5 Plus Fan Control Daemon
+After=multi-user.target
+ConditionPathExists=/sys/devices/platform/pwm-fan/hwmon/hwmon0/pwm1
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/orangepi-fanctl daemon balanced
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+FAN_UNIT
+systemctl enable orangepi-fanctl.service 2>/dev/null || \
+    ln -sf /etc/systemd/system/orangepi-fanctl.service \
+        /etc/systemd/system/multi-user.target.wants/orangepi-fanctl.service
+
 # --- 1a. RK3588 NPU stack (DKMS rknpu + librknnrt + DT overlay) ---
 # Shared with the desktop image. See customize-image-npu.sh for the why.
 # Tolerate failure (NPU is "nice to have" — see customize-image.sh).

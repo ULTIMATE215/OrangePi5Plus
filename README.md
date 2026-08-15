@@ -46,6 +46,7 @@ Continue reading only if you want to build locally on the board itself or unders
 | `orangepi-setup-gui.desktop` | Plasma autostart entry. Shipped to `/etc/xdg/autostart/` on the desktop image; runs `orangepi-setup-gui` once on first KDE login if `~/.opi5plus-setup-done` is missing. |
 | `orangepi-setup-gui-launcher.desktop` | Application launcher entry. Shipped to `/usr/share/applications/` on the desktop image so the wizard is re-launchable from the menu without the flag check. |
 | `04-release.sh` | Publishes a GitHub release for the built images: tags it, (re)generates checksums, uploads the `opi5plus-<version>-{desktop,minimal}.img.xz` assets, and attaches notes. Idempotent — re-run to add the minimal image to a release that already has the desktop one. Needs `gh` authenticated. Usage: `./04-release.sh v1.7.0 --notes notes.md`. |
+| `orangepi-fanctl.sh` | Runtime PWM fan control utility. Provides preset profiles (`quiet`/`balanced`/`aggressive`/`max`/`off`), manual PWM override, and a systemd daemon for continuous thermal management. Works via the `pwm-fan` hwmon sysfs interface — no device-tree changes needed. Installed as `/usr/local/bin/orangepi-fanctl` on both desktop and minimal images, with the `orangepi-fanctl.service` daemon enabled by default (profile: `balanced`). Status: `orangepi-fanctl status`. Override: `sudo systemctl edit orangepi-fanctl.service` → set `ExecStart=/usr/local/bin/orangepi-fanctl daemon <profile>`. |
 | `README.md` | This file. |
 
 ## Why this is two builds plus a patch
