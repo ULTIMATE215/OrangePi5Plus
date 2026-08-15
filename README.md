@@ -15,14 +15,19 @@ Flash with [balenaEtcher](https://etcher.balena.io/) on any OS, or `xz -dc *.img
 
 ### Build with GitHub Actions (recommended)
 
-The easiest way to produce images yourself is to let CI build them on a free x86_64 GitHub Actions runner. The build runs cross-arch (x86_64 host → aarch64 target) using `qemu-user-static` — binfmt-misc handles the cross-arch chroot automatically, so **the two-step dance and rust-coreutils shim are not needed** (they only apply to aarch64→aarch64 on Rockchip vendor kernels).
+The easiest way to produce images yourself is to let CI build them. This repo includes a GitHub Actions workflow (`.github/workflows/build.yml`) that supports both **native ARM64** and **cross-arch x86_64** builds:
+
+- **`arm64`** (default) — builds on a native `ubuntu-24.04-arm` runner. No cross-arch emulation; the build behaves exactly like a local build on the board, but skips the rust-coreutils shim since the runner's standard Azure kernel doesn't trigger the uutils auxv panic (only Rockchip BSP kernels do).
+- **`x86_64`** — builds on a standard `ubuntu-24.04` runner using `qemu-user-static` for cross-arch chroot. Slightly slower due to emulation but functionally identical.
+
+#### How to trigger
 
 1. Fork or clone this repo to your GitHub account.
 2. Go to **Actions** → **Build Images** → **Run workflow**.
-3. Choose a variant (`minimal`, `desktop`, or `both`), optionally enter a version tag (e.g. `v1.0.0`), and check **"Create a GitHub release"** if you want the images published as a release.
-4. The build takes ~30-90 min depending on the variant (desktop is slower due to compiling MPP/VA-API from source). Artifacts are uploaded to the Actions run; if you checked the release box, they also appear under **Releases**.
+3. Choose a runner arch (`arm64` or `x86_64`), a variant (`minimal`, `desktop`, or `both`), optionally enter a version tag (e.g. `v1.0.0`), and check **"Create a GitHub release"** if you want the images published as a release.
+4. The build takes ~15-90 min depending on the variant and runner (desktop is slower due to compiling MPP/VA-API from source). Artifacts are uploaded to the Actions run; if you checked the release box, they also appear under **Releases**.
 
-**Tag-push trigger:** pushing a `v*` tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) automatically builds both variants and creates a release with that tag.
+**Tag-push trigger:** pushing a `v*` tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) automatically builds both variants on arm64 and creates a release with that tag.
 
 Continue reading only if you want to build locally on the board itself or understand why the two-step recipe exists.
 

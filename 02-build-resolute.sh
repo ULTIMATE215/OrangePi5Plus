@@ -42,15 +42,23 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-config_file="/boot/config-$(uname -r)"
-if [[ -r "$config_file" ]] && grep -qE '^# CONFIG_BINFMT_MISC is not set' "$config_file"; then
-    echo "ERROR: this kernel was built without CONFIG_BINFMT_MISC."
-    echo "       The 26.04 build will fail. Boot Armbian noble first (Step 1 in README)."
-    exit 1
-fi
-
-if ! mountpoint -q /proc/sys/fs/binfmt_misc/; then
-    sudo modprobe binfmt_misc || true
+# Skip the BINFMT_MISC kernel check when running in CI (SKIP_SHIM=1).
+# The check is only meaningful on Rockchip vendor 22.04 host kernels; CI
+# runners have standard Ubuntu kernels where BINFMT_MISC is built-in or
+# trivially available. GitHub Actions always passes the docker --privileged
+# flag, so binfmt_misc is auto-mounted.
+if [[ "${SKIP_SHIM:-0}" != "1" ]]; then
+    config_file="/boot/config-$(uname -r)"
+    if [[ -r "$config_file" ]] && grep -qE '^# CONFIG_BINFMT_MISC is not set' "$config_file"; then
+        echo "ERROR: this kernel was built without CONFIG_BINFMT_MISC."
+        echo "       The 26.04 build will fail. Boot Armbian noble first (Step 1 in README)."
+        exit 1
+    fi
+    if ! mountpoint -q /proc/sys/fs/binfmt_misc/; then
+        sudo modprobe binfmt_misc || true
+    fi
+else
+    echo ">>> SKIP_SHIM=1 — skipping BINFMT_MISC kernel check (CI environment)"
 fi
 
 # Resolve the directory containing this script *before* changing dir, so we
@@ -67,7 +75,16 @@ if [[ ! -d framework ]]; then
 fi
 
 # Apply the rust-coreutils chroot-panic workaround (idempotent).
-FRAMEWORK_DIR="${WORK}/framework" "${script_dir}/apply-uutils-shim.sh"
+# Skip with SKIP_SHIM=1 — not needed on:
+#   - x86_64 hosts (qemu-user-static handles cross-arch chroot; rustix uses
+#     qemu's auxv, not the host kernel's)
+#   - GitHub Actions ARM64 runners (standard Azure kernel ≠ Rockchip BSP;
+#     the uutils auxv panic only manifests on Rockchip vendor kernels)
+if [[ "${SKIP_SHIM:-0}" != "1" ]]; then
+    FRAMEWORK_DIR="${WORK}/framework" "${script_dir}/apply-uutils-shim.sh"
+else
+    echo ">>> SKIP_SHIM=1 — skipping uutils qemu shim (not needed on this host)"
+fi
 
 # Work around two bugs in current Armbian framework (>= 26.08-trunk) that
 # abort our build. Both are idempotent. Remove once upstream fixes land.

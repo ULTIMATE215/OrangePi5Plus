@@ -3,6 +3,13 @@ name: Build Images
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: 'Runner architecture'
+        type: choice
+        options:
+          - arm64
+          - x86_64
+        default: arm64
       variant:
         description: 'Image variant to build'
         type: choice
@@ -32,7 +39,7 @@ env:
 jobs:
   build:
     name: Build image (${{ github.event_name }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'push' && 'ubuntu-24.04-arm' || (inputs.runner == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') }}
     timeout-minutes: 120
 
     steps:
@@ -54,19 +61,40 @@ jobs:
           echo "=== After cleanup ==="
           df -h /
 
+      - name: Detect architecture
+        id: arch
+        run: |
+          UNAME_M="$(uname -m)"
+          echo "host_arch=${UNAME_M}" >> "$GITHUB_OUTPUT"
+          echo "Host architecture: ${UNAME_M}"
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
+          # GitHub runners already have docker + containerd.io pre-installed.
+          # Do NOT install docker.io — it conflicts with containerd.io.
+          # qemu-user-static provides qemu-aarch64-static for cross-arch chroot
+          # (x86 host). On arm64 host it's a no-op fallback for the uutils shim.
+          # Do NOT install qemu-user-binfmt — it conflicts with qemu-user-static.
           sudo apt-get install -y \
-            git docker.io \
-            qemu-user-static qemu-user-binfmt binfmt-support \
+            qemu-user-static \
+            binfmt-support \
             ca-certificates curl
           # Mount binfmt_misc if not already mounted
           sudo mountpoint -q /proc/sys/fs/binfmt_misc 2>/dev/null || \
-            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
-          # Verify qemu cross-arch is working
-          /usr/bin/qemu-aarch64-static --version | head -1
-          echo "OK: qemu-user-static installed"
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || true
+          # Verify docker is available (pre-installed on GitHub runners)
+          docker info >/dev/null 2>&1 && echo "OK: docker available" || {
+            echo "ERROR: docker not available"
+            exit 1
+          }
+          # Verify qemu if x86_64 (cross-arch needs it; arm64 native doesn't)
+          if [[ "$(uname -m)" == "x86_64" ]]; then
+            /usr/bin/qemu-aarch64-static --version | head -1
+            echo "OK: qemu-aarch64-static for cross-arch"
+          else
+            echo "OK: native arm64 build, qemu not strictly needed"
+          fi
 
       - name: Determine build parameters
         id: params
@@ -100,29 +128,31 @@ jobs:
           VERSION: ${{ steps.params.outputs.version }}
         run: |
           chmod +x 02-build-resolute.sh apply-uutils-shim.sh
+          # SKIP_SHIM=1: skip the uutils qemu shim — not needed on CI runners
+          #   (x86_64: cross-arch chroot already works via qemu-user-static;
+          #    arm64:  GitHub runners use standard Azure kernels, not Rockchip
+          #    vendor BSP, so the rust-coreutils auxv panic doesn't manifest).
           # Run as root so Armbian's compile.sh (which sudo's internally)
           # and the post-build rename both have full permissions.
-          sudo -E env "WORK=${{ env.WORK }}" "VERSION=${{ steps.params.outputs.version }}" \
+          sudo -E env \
+            "WORK=${{ env.WORK }}" \
+            "VERSION=${{ steps.params.outputs.version }}" \
+            "SKIP_SHIM=1" \
             ./02-build-resolute.sh ${{ steps.params.outputs.args }}
 
       - name: Fix artifact permissions & collect
         if: always()
+        continue-on-error: true
         run: |
           imgdir="${{ env.WORK }}/framework/output/images"
-          sudo chown -R "$(id -u):$(id -g)" "${{ env.WORK }}"
+          sudo chown -R "$(id -u):$(id -g)" "${{ env.WORK }}" 2>/dev/null || true
           mkdir -p artifacts
           # Copy any opi5plus images + checksums + manifests
-          if ls "$imgdir"/opi5plus*.img.xz >/dev/null 2>&1; then
-            cp -v "$imgdir"/opi5plus*.img.xz artifacts/ 2>/dev/null || true
-          fi
-          if ls "$imgdir"/opi5plus*.img.xz.sha256 >/dev/null 2>&1; then
-            cp -v "$imgdir"/opi5plus*.img.xz.sha256 artifacts/ 2>/dev/null || true
-          fi
-          if ls "$imgdir"/opi5plus*.img.txt >/dev/null 2>&1; then
-            cp -v "$imgdir"/opi5plus*.img.txt artifacts/ 2>/dev/null || true
-          fi
-          # Also grab any Armbian build logs
-          ls -lh artifacts/ || echo "No artifacts found"
+          for f in "$imgdir"/opi5plus*.img.xz "$imgdir"/opi5plus*.img.xz.sha256 "$imgdir"/opi5plus*.img.txt; do
+            [[ -f "$f" ]] && cp -v "$f" artifacts/ 2>/dev/null || true
+          done
+          echo "---"
+          ls -lh artifacts/ 2>/dev/null || echo "No artifacts found"
           echo "---"
           ls -lh "$imgdir"/ 2>/dev/null | head -20 || echo "No output dir"
 
@@ -130,18 +160,20 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: opi5plus-images-${{ github.run_id }}
+          name: opi5plus-images-${{ github.run_id }}-${{ steps.arch.outputs.host_arch }}
           path: artifacts/
           retention-days: 14
+          if-no-files-found: warn
 
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs-${{ github.run_id }}
+          name: build-logs-${{ github.run_id }}-${{ steps.arch.outputs.host_arch }}
           path: |
             ${{ env.WORK }}/*.log
             ${{ env.WORK }}/framework/*.log
+            ${{ env.WORK }}/build.log
           retention-days: 7
           if-no-files-found: ignore
 
